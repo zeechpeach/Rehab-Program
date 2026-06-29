@@ -293,6 +293,60 @@ function getMeals(shakeDay,dow){
 }
 function computeTotals(meals){return meals.reduce((a,m)=>{m.items.forEach(i=>{a.cal+=i.cal;a.p+=i.p;a.c+=i.c;a.f+=i.f;});return a;},{cal:0,p:0,c:0,f:0});}
 
+// ── PIN LOCK ──────────────────────────────────────────────────────────────────
+const CORRECT_PIN = "2806"; // change this to whatever PIN you want
+const PIN_KEY = "athlete_pin_ok";
+let pinUnlocked = (()=>{ try{ return localStorage.getItem(PIN_KEY)==="yes"; }catch{ return false; } })();
+
+function savePinUnlocked(){ try{ localStorage.setItem(PIN_KEY,"yes"); }catch{} }
+
+function renderPin(){
+  const root=document.getElementById("root");
+  root.innerHTML="";
+  let entered="";
+  const wrap=document.createElement("div");
+  wrap.style.cssText="max-width:320px;margin:0 auto;padding:60px 24px;text-align:center;font-family:-apple-system,BlinkMacSystemFont,'Inter',sans-serif;";
+  const title=document.createElement("div");
+  title.style.cssText="font-size:22px;font-weight:700;color:#EDEAE4;margin-bottom:6px;";
+  title.textContent="Athlete Dashboard";
+  const sub=document.createElement("div");
+  sub.style.cssText="font-size:13px;color:#7A7672;margin-bottom:40px;";
+  sub.textContent="Enter your PIN to continue";
+  const dots=document.createElement("div");
+  dots.style.cssText="display:flex;justify-content:center;gap:14px;margin-bottom:32px;";
+  function updateDots(){
+    dots.innerHTML="";
+    for(let i=0;i<4;i++){
+      const d=document.createElement("div");
+      d.style.cssText=`width:14px;height:14px;border-radius:50%;border:2px solid ${i<entered.length?"#C8A96E":"#252525"};background:${i<entered.length?"#C8A96E":"transparent"};transition:all 0.15s;`;
+      dots.appendChild(d);
+    }
+  }
+  const err=document.createElement("div");
+  err.style.cssText="font-size:12px;color:#D95A5A;margin-bottom:16px;min-height:18px;";
+  const grid=document.createElement("div");
+  grid.style.cssText="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;max-width:240px;margin:0 auto;";
+  [1,2,3,4,5,6,7,8,9,"",0,"⌫"].forEach(function(val){
+    const btn=document.createElement("button");
+    btn.style.cssText=`padding:18px;background:#161616;border:1px solid #252525;border-radius:10px;color:#EDEAE4;font-size:20px;font-weight:500;cursor:${val===""?"default":"pointer"};`;
+    btn.textContent=String(val);
+    if(val===""){btn.style.opacity="0";btn.style.pointerEvents="none";}
+    btn.addEventListener("click",function(){
+      if(val==="⌫"){ entered=entered.slice(0,-1); err.textContent=""; updateDots(); }
+      else if(val!==""&&entered.length<4){ entered+=String(val); updateDots();
+        if(entered.length===4){
+          if(entered===CORRECT_PIN){ pinUnlocked=true; savePinUnlocked(); initApp(); }
+          else{ err.textContent="Incorrect PIN. Try again."; entered=""; setTimeout(updateDots,300); }
+        }
+      }
+    });
+    grid.appendChild(btn);
+  });
+  updateDots();
+  wrap.appendChild(title);wrap.appendChild(sub);wrap.appendChild(dots);wrap.appendChild(err);wrap.appendChild(grid);
+  root.appendChild(wrap);
+}
+
 // ── APP STATE ─────────────────────────────────────────────────────────────────
 const today = new Date(2026,5,28);
 let state = {
@@ -310,6 +364,35 @@ function getChecks(dk){return getDayData(dk).checks||{};}
 function getRecovery(dk){return getDayData(dk).recovery||{};}
 function getWater(dk){return getDayData(dk).water||{};}
 function getCaffeine(dk){return getDayData(dk).caffeine||{};}
+
+// Merge remote data into local — remote wins on any key that has data
+function mergeRemote(local, remote){
+  if(!remote) return local;
+  const merged = {...local};
+  // Merge checks — any checked item from either source stays checked
+  if(remote.checks){
+    merged.checks = {...(local.checks||{})};
+    Object.entries(remote.checks).forEach(([k,v])=>{
+      // Remote true always wins; local true always wins; false only if both agree
+      if(v===true) merged.checks[k]=true;
+      else if(merged.checks[k]===undefined) merged.checks[k]=v;
+    });
+  }
+  // Merge water and caffeine same way
+  if(remote.water){
+    merged.water = {...(local.water||{})};
+    Object.entries(remote.water).forEach(([k,v])=>{ if(v===true) merged.water[k]=true; else if(merged.water[k]===undefined) merged.water[k]=v; });
+  }
+  if(remote.caffeine){
+    merged.caffeine = {...(local.caffeine||{})};
+    Object.entries(remote.caffeine).forEach(([k,v])=>{ if(v===true) merged.caffeine[k]=true; else if(merged.caffeine[k]===undefined) merged.caffeine[k]=v; });
+  }
+  // Recovery — remote wins on any metric that is set
+  if(remote.recovery){
+    merged.recovery = {...(local.recovery||{}),...remote.recovery};
+  }
+  return merged;
+}
 
 function updateData(dateKey,updater){
   const prev=state.allData[dateKey]||{};
@@ -338,26 +421,29 @@ function scheduleSync(dateKey){
   },1500);
 }
 
-// ── INIT SYNC ─────────────────────────────────────────────────────────────────
-(async()=>{
-  try{
-    state.syncStatus="syncing";render();
-    await syncInit();
-    state.syncStatus="synced";render();
-    setTimeout(()=>{state.syncStatus="idle";render();},2000);
-    loadDayFromSheets(toDateKey(today));
-  }catch(e){
-    state.syncStatus="offline";render();
-    console.warn("Sync init failed — using local storage",e);
-  }
-})();
+// ── INIT ──────────────────────────────────────────────────────────────────────
+function initApp(){
+  (async()=>{
+    try{
+      state.syncStatus="syncing";render();
+      await syncInit();
+      state.syncStatus="synced";render();
+      setTimeout(()=>{state.syncStatus="idle";render();},2000);
+      await loadDayFromSheets(toDateKey(today));
+    }catch(e){
+      state.syncStatus="offline";render();
+      console.warn("Sync init failed — using local storage",e);
+    }
+  })();
+}
 
 async function loadDayFromSheets(dateKey){
   state.loadingDay=true;render();
   try{
     const remote=await syncRead(dateKey);
-    if(remote&&(Object.keys(remote.checks||{}).length>0||Object.keys(remote.recovery||{}).length>0)){
-      state.allData[dateKey]={...(state.allData[dateKey]||{}),...remote};
+    const hasData=remote&&(Object.keys(remote.checks||{}).length>0||Object.keys(remote.recovery||{}).length>0||Object.keys(remote.water||{}).length>0);
+    if(hasData){
+      state.allData[dateKey]=mergeRemote(state.allData[dateKey]||{},remote);
       lsSave(state.allData);
     }
   }catch(e){console.warn("Read failed",e);}
@@ -827,7 +913,8 @@ function render(){
   root.appendChild(app);
 }
 
-render();
+// Entry point — show PIN screen or app
+if(pinUnlocked){ initApp(); } else { renderPin(); }
 </script>
 </body>
 </html>
