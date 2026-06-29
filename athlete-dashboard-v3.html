@@ -1,0 +1,833 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Athlete Dashboard</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
+  body{background:#0D0D0D;color:#EDEAE4;font-family:-apple-system,BlinkMacSystemFont,'Inter',sans-serif;min-height:100vh;}
+  button{font-family:inherit;cursor:pointer;}
+  input{font-family:inherit;}
+  .app{max-width:520px;margin:0 auto;}
+  .header{padding:18px 18px 0;border-bottom:1px solid #252525;position:sticky;top:0;background:#0D0D0D;z-index:10;}
+  .content{padding:14px 18px 100px;}
+  .tag{font-size:9px;letter-spacing:1.5px;font-family:monospace;border-radius:3px;padding:2px 6px;flex-shrink:0;opacity:.85;}
+  .check-item{display:flex;align-items:flex-start;gap:10px;padding:8px 0;border-bottom:1px solid #252525;cursor:pointer;transition:opacity .2s;}
+  .check-box{width:18px;height:18px;border-radius:4px;flex-shrink:0;margin-top:1px;display:flex;align-items:center;justify-content:center;transition:all .15s;}
+  .tabs{display:flex;gap:1px;margin-bottom:-1px;overflow-x:auto;}
+  .tab-btn{padding:7px 14px;background:transparent;border:none;font-size:11px;cursor:pointer;white-space:nowrap;transition:all .15s;}
+  .card{background:#161616;border:1px solid #252525;border-radius:8px;overflow:hidden;margin-bottom:12px;}
+  .card-header{padding:11px 14px;border-bottom:1px solid #252525;}
+  .card-body{padding:4px 14px 10px;}
+  .week-btn{flex:1;background:transparent;border:1px solid #252525;border-radius:6px;padding:5px 2px;text-align:center;}
+  .macro-chip{text-align:center;}
+  .setup-screen{max-width:520px;margin:0 auto;padding:32px 20px;}
+  .setup-input{width:100%;background:#161616;border:1px solid #252525;border-radius:8px;padding:12px 14px;color:#EDEAE4;font-size:13px;font-family:monospace;outline:none;}
+  .btn-primary{width:100%;padding:13px;background:#C8A96E;border:none;border-radius:8px;color:#000;font-size:14px;font-weight:700;cursor:pointer;margin-top:12px;}
+  .btn-secondary{width:100%;padding:10px;background:transparent;border:1px solid #252525;border-radius:8px;color:#7A7672;font-size:12px;cursor:pointer;margin-top:10px;}
+  .recovery-opts{display:flex;gap:4px;}
+  .recovery-opt{flex:1;padding:6px 0;font-size:9px;border-radius:4px;border:1px solid #252525;color:#44403C;cursor:pointer;line-height:1.2;text-align:center;background:#1E1E1E;}
+  .water-row{display:flex;align-items:flex-start;gap:10px;padding:7px 0;border-bottom:1px solid #252525;cursor:pointer;}
+  ::-webkit-scrollbar{display:none;}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+// ── CONFIG ────────────────────────────────────────────────────────────────────
+const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxXu7ilUTRGYs2M469dlNROgpY67W05dpNqvc-fkuvhfKYcEIZOm9hcX6CtAAazz1b8/exec";
+const SYNC_SECRET = "athlete_sync_2026";
+const PROGRAM_START = new Date(2026, 5, 28);
+
+// ── COLORS ────────────────────────────────────────────────────────────────────
+const C = {
+  bg:"#0D0D0D",surface:"#161616",surfaceAlt:"#1E1E1E",border:"#252525",
+  accent:"#C8A96E",accentDim:"#7A6540",accentSoft:"rgba(200,169,110,0.08)",
+  text:"#EDEAE4",textMuted:"#7A7672",textDim:"#44403C",
+  green:"#4CAF7D",red:"#D95A5A",amber:"#D4924A",purple:"#9B7FE8",blue:"#5B9BD5",
+};
+
+// ── DATE UTILS ────────────────────────────────────────────────────────────────
+function toDateKey(d){return d.toISOString().slice(0,10);}
+function addDays(d,n){const r=new Date(d);r.setDate(r.getDate()+n);return r;}
+function isSameDay(a,b){return a.getFullYear()===b.getFullYear()&&a.getMonth()===b.getMonth()&&a.getDate()===b.getDate();}
+function isBeforeStart(d){const s=new Date(PROGRAM_START);s.setHours(0,0,0,0);const t=new Date(d);t.setHours(0,0,0,0);return t<s;}
+function programDay(d){const s=new Date(PROGRAM_START);s.setHours(0,0,0,0);const t=new Date(d);t.setHours(0,0,0,0);return Math.floor((t-s)/86400000)+1;}
+function programWeek(d){return Math.max(1,Math.ceil(programDay(d)/7));}
+
+// ── SYNC ──────────────────────────────────────────────────────────────────────
+async function syncRead(date){
+  const url=`${APPS_SCRIPT_URL}?action=read&date=${date}&secret=${SYNC_SECRET}`;
+  const res=await fetch(url,{redirect:"follow"});
+  const json=await res.json();
+  if(json.error)throw new Error(json.error);return json.data;
+}
+async function syncWrite(date,payload){
+  const body=new URLSearchParams({secret:SYNC_SECRET,action:"write",date:date,payload:JSON.stringify(payload)});
+  const res=await fetch(APPS_SCRIPT_URL,{method:"POST",body:body,redirect:"follow"});
+  const json=await res.json();if(json.error)throw new Error(json.error);return json;
+}
+async function syncInit(){
+  const res=await fetch(`${APPS_SCRIPT_URL}?action=init&secret=${SYNC_SECRET}`,{redirect:"follow"});
+  const json=await res.json();return json.ok===true;
+}
+
+// ── LOCAL STORAGE ─────────────────────────────────────────────────────────────
+const LSK="athlete_v7";
+function lsLoad(){try{const r=localStorage.getItem(LSK);return r?JSON.parse(r):{}}catch{return{}}}
+function lsSave(s){try{localStorage.setItem(LSK,JSON.stringify(s))}catch{}}
+
+// ── DATA ──────────────────────────────────────────────────────────────────────
+const SHAKE={id:"shake",label:"Protein Shake",detail:"1 scoop ON Whey Isolate + 2 cups Fairlife milk",cal:420,p:41,c:27,f:11};
+const BUILT_BAR={id:"builtbar",label:"Built Bar (Coconut or Chocolate Puff)",detail:"~130–140 cal per bar",cal:135,p:17,c:17,f:3};
+const WATER_TIMES=[
+  {id:"w1",label:"Wake-up glass",when:"First thing — before coffee"},
+  {id:"w2",label:"Pre-workout glass",when:"15 min before AM session"},
+  {id:"w3",label:"During AM session",when:"Sip throughout"},
+  {id:"w4",label:"Post-AM session",when:"Immediately after"},
+  {id:"w5",label:"Midday glass",when:"With or before lunch"},
+  {id:"w6",label:"Pre-fencing / PM session",when:"30 min before"},
+  {id:"w7",label:"During fencing / PM",when:"Sip throughout"},
+  {id:"w8",label:"Evening glass",when:"After dinner — before 8 PM"},
+];
+const CAFFEINE_CHECKS=[
+  {id:"c1",label:"First coffee / caffeine",when:"Wait 90 min after waking — cortisol peak window",warning:true},
+  {id:"c2",label:"Second coffee (if any)",when:"Before 1 PM only"},
+  {id:"c3",label:"No caffeine after 1 PM ✓",when:"Check to confirm cutoff",isCutoff:true},
+];
+const RECOVERY_METRICS=[
+  {id:"sleep_hrs",label:"Sleep Duration",weight:25,options:["< 5 hrs","5–6 hrs","6–7 hrs","7–8 hrs","8+ hrs"],scores:[5,4,3,2,1],icon:"🌙"},
+  {id:"sleep_qual",label:"Sleep Quality",weight:20,options:["Very poor","Poor","OK","Good","Great"],scores:[5,4,3,2,1],icon:"💤"},
+  {id:"phys_fat",label:"Physical Fatigue",weight:20,options:["Exhausted","Very tired","Moderate","Slight","Fresh"],scores:[5,4,3,2,1],icon:"💪"},
+  {id:"work_stress",label:"Work / Life Stress",weight:15,options:["Overwhelming","High","Moderate","Low","None"],scores:[5,4,3,2,1],icon:"🧠"},
+  {id:"back_pain",label:"Back Pain Level",weight:15,options:["Severe","Significant","Moderate","Mild","None"],scores:[5,4,3,2,1],icon:"🦴"},
+  {id:"mood",label:"Mood / Motivation",weight:5,options:["Very low","Low","Neutral","Good","Great"],scores:[5,4,3,2,1],icon:"🎯"},
+];
+const FENCING_RPE={id:"fencing_rpe",label:"Fencing RPE",options:["Skipped","Easy (4–5)","Moderate (6–7)","Hard (8–9)","Max (10)"]};
+
+function computeLoadScore(rec){
+  let w=0,tw=0;
+  RECOVERY_METRICS.forEach(m=>{if(rec[m.id]!==undefined){w+=m.scores[rec[m.id]]*m.weight;tw+=m.weight*5;}});
+  return tw===0?null:Math.round((w/tw)*100);
+}
+function lColor(s){if(s===null)return C.textDim;if(s>=70)return C.red;if(s>=45)return C.amber;return C.green;}
+function lLabel(s){if(s===null)return"Not logged";if(s>=70)return"High Load — reduce volume";if(s>=45)return"Moderate — follow plan";return"Low Load — full program";}
+
+// ── SCHEDULES ─────────────────────────────────────────────────────────────────
+function buildSunday(){return{label:"Rest + Full Corrective",sessions:[
+  {id:"sun_c",label:"Full Corrective Circuit",when:"Morning — open schedule",duration:"60 min",tag:"CORRECTIVE",tagColor:C.purple,items:[
+    {id:"sun_bike",label:"Easy Bike Warm-Up",detail:"15 min — low resistance"},
+    {id:"sun_psoas",label:"Supine Psoas Release",detail:"3 per side × 90 sec"},
+    {id:"sun_9090",label:"90/90 Hip Flexor Stretch",detail:"3 per side × 90 sec — posterior tuck first"},
+    {id:"sun_childpose",label:"Child's Pose with Lat Reach",detail:"2 per side × 60 sec"},
+    {id:"sun_bridge",label:"Glute Bridge (Flat)",detail:"3 × 12 — 2 sec hold at top"},
+    {id:"sun_clam",label:"Clamshells with Band",detail:"3 per side × 15"},
+    {id:"sun_deadbug",label:"Dead Bug (Modified)",detail:"3 × 5 per side — back flat throughout"},
+    {id:"sun_shortfoot",label:"Short Foot Exercise",detail:"3 per foot × 10 × 10 sec"},
+    {id:"sun_wallangel",label:"Wall Angels",detail:"3 × 10"},
+    {id:"sun_tibialis",label:"Tibialis Raises",detail:"3 × 20 — slow lower"},
+    {id:"sun_doorway",label:"Doorway Chest Opener",detail:"3 × 30 sec"},
+  ]},
+  {id:"sun_walk",label:"Optional Flat Walk",when:"Afternoon — pain permitting",duration:"15–20 min",tag:"CARDIO",tagColor:C.amber,items:[
+    {id:"sun_walkdo",label:"Flat Walk (0% incline)",detail:"Stop if lower back flares"},
+    {id:"sun_post9090",label:"Post-Walk 90/90 Stretch",detail:"3 per side × 90 sec"},
+  ]},
+]}}
+function buildMonday(){return{label:"Shoulders + Corrective",sessions:[
+  {id:"mon_c",label:"Corrective AM Block",when:"Before 8 AM",duration:"45 min",tag:"CORRECTIVE",tagColor:C.purple,items:[
+    {id:"mon_psoas",label:"Supine Psoas Release",detail:"2 per side × 90 sec"},
+    {id:"mon_9090",label:"90/90 Hip Flexor Stretch",detail:"3 per side × 90 sec"},
+    {id:"mon_childpose",label:"Child's Pose with Lat Reach",detail:"2 per side × 45 sec"},
+    {id:"mon_shortfoot",label:"Short Foot Exercise",detail:"3 per foot × 10 × 10 sec"},
+    {id:"mon_deadbug",label:"Dead Bug (Modified)",detail:"3 × 5 per side"},
+    {id:"mon_wallangel",label:"Wall Angels",detail:"3 × 10"},
+    {id:"mon_tibialis",label:"Tibialis Raises",detail:"3 × 20"},
+  ]},
+  {id:"mon_lift",label:"Shoulders — Hypertrophy",when:"12:30–3:30 PM",duration:"50 min",tag:"LIFT",tagColor:C.accent,items:[
+    {id:"mon_press",label:"Seated DB Shoulder Press",detail:"4 × 10–12 — no standing press"},
+    {id:"mon_lateral",label:"Lateral Raises",detail:"3 × 15 — control the eccentric"},
+    {id:"mon_facepull",label:"Face Pulls",detail:"4 × 15 — highest priority movement"},
+    {id:"mon_revpec",label:"Reverse Pec Deck",detail:"3 × 12–15 — rear delt"},
+    {id:"mon_arnold",label:"Seated Arnold Press",detail:"3 × 10 — skip if lower back braces"},
+    {id:"mon_doorway",label:"Doorway Chest Opener (between sets)",detail:"3 × 30 sec"},
+  ]},
+  {id:"mon_fencing",label:"Fencing / Coaching",when:"5:20–8:30 PM",duration:"~3 hrs",tag:"FENCING",tagColor:C.green,items:[
+    {id:"mon_fence",label:"Coaching + Active Lessons",detail:"Monitor hip and back"},
+    {id:"mon_postfence",label:"Post-Fencing 90/90 Stretch",detail:"3 per side × 90 sec — before you leave"},
+  ]},
+]}}
+function buildTuesday(){return{label:"Back + Biceps",sessions:[
+  {id:"tue_cardio",label:"Zone 2 Bike",when:"Before 8 AM",duration:"40 min",tag:"CARDIO",tagColor:C.amber,items:[
+    {id:"tue_bike",label:"Zone 2 Stationary Bike",detail:"40 min / RPE 4–5"},
+    {id:"tue_post9090",label:"90/90 Stretch (post-bike)",detail:"3 per side × 90 sec — while tissue is warm"},
+    {id:"tue_postpsoas",label:"Psoas Release (post-bike)",detail:"2 per side × 90 sec"},
+  ]},
+  {id:"tue_lift",label:"Back + Biceps — Hypertrophy",when:"After 12:30 PM",duration:"55 min",tag:"LIFT",tagColor:C.accent,items:[
+    {id:"tue_row",label:"Seated Cable Row (Neutral Grip)",detail:"4 × 10–12 — no hyperextension at lockout"},
+    {id:"tue_pulldown",label:"Lat Pulldown (Wide Grip)",detail:"4 × 10–12"},
+    {id:"tue_dbrow",label:"Chest Supported DB Row",detail:"3 per side × 12 — chest on incline bench"},
+    {id:"tue_straight",label:"Straight Arm Pulldown",detail:"3 × 15 — lat isolation"},
+    {id:"tue_inclinecurl",label:"Incline DB Curl",detail:"3 × 12"},
+    {id:"tue_hammer",label:"Hammer Curl",detail:"3 × 12"},
+    {id:"tue_clam",label:"Clamshells with Band",detail:"3 per side × 15"},
+  ]},
+]}}
+function buildWednesday(){return{label:"Posterior Chain + Core",sessions:[
+  {id:"wed_warmup",label:"Corrective Warm-Up",when:"Start of session",duration:"12 min",tag:"CORRECTIVE",tagColor:C.purple,items:[
+    {id:"wed_psoas",label:"Supine Psoas Release",detail:"2 per side × 90 sec"},
+    {id:"wed_9090",label:"90/90 Hip Flexor Stretch",detail:"2 per side × 90 sec"},
+    {id:"wed_shortfoot",label:"Short Foot Exercise",detail:"2 per foot × 10 × 10 sec"},
+  ]},
+  {id:"wed_lift",label:"Posterior Chain + Core — Strength",when:"After warm-up",duration:"65 min",tag:"LIFT",tagColor:C.green,items:[
+    {id:"wed_loadedbridge",label:"Glute Bridge with Plate or Band",detail:"4 × 15 — loaded progression"},
+    {id:"wed_hipthrust",label:"Hip Thrust (Barbell or DB)",detail:"4 × 12 — start light, highest glute activation"},
+    {id:"wed_pullthr",label:"Cable Pull-Through",detail:"3 × 15 — hinge from behind not above"},
+    {id:"wed_copenhagen",label:"Copenhagen Plank",detail:"3 per side × 30 sec"},
+    {id:"wed_pallof",label:"Pallof Press",detail:"3 per side × 12 — anti-rotation core"},
+    {id:"wed_deadbugdb",label:"Dead Bug with Light DB",detail:"3 × 8 per side — opposite arm DB"},
+    {id:"wed_reversehyper",label:"Reverse Hyper / Prone Hip Extension",detail:"3 × 15 — erectors, no spinal compression"},
+    {id:"wed_kickback",label:"Cable Kickback",detail:"3 per side × 15 — glute isolation finish"},
+  ]},
+  {id:"wed_cardio",label:"Zone 2 Bike (optional)",when:"After lifting if energy allows",duration:"20 min",tag:"CARDIO",tagColor:C.amber,items:[
+    {id:"wed_bike",label:"Easy Zone 2 Bike",detail:"20 min max — skip if session felt heavy"},
+    {id:"wed_post9090",label:"Post-Session 90/90 Stretch",detail:"3 per side × 90 sec"},
+  ]},
+]}}
+function buildThursday(){return{label:"Chest + Corrective",sessions:[
+  {id:"thu_c",label:"Corrective AM Block",when:"Before 8 AM",duration:"40 min",tag:"CORRECTIVE",tagColor:C.purple,items:[
+    {id:"thu_psoas",label:"Supine Psoas Release",detail:"2 per side × 90 sec"},
+    {id:"thu_9090",label:"90/90 Hip Flexor Stretch",detail:"3 per side × 90 sec"},
+    {id:"thu_deadbug",label:"Dead Bug (Modified)",detail:"3 × 6 per side"},
+    {id:"thu_clam",label:"Clamshells with Band",detail:"3 per side × 15"},
+    {id:"thu_shortfoot",label:"Short Foot Exercise",detail:"3 per foot × 10 × 10 sec"},
+    {id:"thu_doorway",label:"Doorway Chest Opener",detail:"3 × 30 sec"},
+  ]},
+  {id:"thu_lift",label:"Chest — Hypertrophy",when:"12:30–4:00 PM",duration:"55 min",tag:"LIFT",tagColor:C.accent,items:[
+    {id:"thu_incline",label:"Incline DB Press",detail:"4 × 10–12 — feet flat, back doesn't leave bench"},
+    {id:"thu_flat",label:"Flat DB Press",detail:"3 × 10–12 — DB not barbell"},
+    {id:"thu_fly",label:"Cable Fly (Low to High)",detail:"3 × 15 — constant tension"},
+    {id:"thu_dip",label:"Chest Dip (Assisted if needed)",detail:"3 × 10 — skip if lower back pulls"},
+    {id:"thu_pushup",label:"Push-Up (Controlled)",detail:"2 × to form failure — core tight"},
+    {id:"thu_facepull",label:"Face Pulls",detail:"3 × 15 — every chest day"},
+  ]},
+  {id:"thu_fencing",label:"Fencing / Coaching",when:"5:20–8:30 PM",duration:"~3 hrs",tag:"FENCING",tagColor:C.green,items:[
+    {id:"thu_fence",label:"Coaching + Active Lessons",detail:"Monitor hip response"},
+    {id:"thu_postfence",label:"Post-Fencing 90/90 Stretch",detail:"3 per side × 90 sec"},
+  ]},
+]}}
+function buildFriday(){return{label:"Arms + Corrective + Fencing",sessions:[
+  {id:"fri_c",label:"Extended Corrective AM",when:"Morning — open schedule",duration:"50 min",tag:"CORRECTIVE",tagColor:C.purple,items:[
+    {id:"fri_psoas",label:"Supine Psoas Release",detail:"3 per side × 90 sec"},
+    {id:"fri_9090",label:"90/90 Hip Flexor Stretch",detail:"3 per side × 90 sec"},
+    {id:"fri_childpose",label:"Child's Pose with Lat Reach",detail:"2 per side × 60 sec"},
+    {id:"fri_bridge",label:"Single Leg Glute Bridge",detail:"3 per side × 10 — add week 2+"},
+    {id:"fri_clam",label:"Clamshells with Band",detail:"3 per side × 20"},
+    {id:"fri_shortfoot",label:"Short Foot Exercise",detail:"3 per foot × 10 × 10 sec"},
+    {id:"fri_wallangel",label:"Wall Angels",detail:"3 × 10"},
+    {id:"fri_tibialis",label:"Tibialis Raises",detail:"3 × 25"},
+  ]},
+  {id:"fri_cardio",label:"Zone 2 Bike",when:"Mid-morning",duration:"40 min",tag:"CARDIO",tagColor:C.amber,items:[
+    {id:"fri_bike",label:"Zone 2 Stationary Bike",detail:"40 min / RPE 4–5"},
+    {id:"fri_postbike",label:"Post-Bike 90/90 Stretch",detail:"3 per side × 90 sec"},
+  ]},
+  {id:"fri_lift",label:"Arms — Hypertrophy",when:"Early afternoon",duration:"50 min",tag:"LIFT",tagColor:C.accent,items:[
+    {id:"fri_ezcurl",label:"EZ Bar Curl",detail:"4 × 10–12"},
+    {id:"fri_inclinecurl",label:"Incline DB Curl",detail:"3 × 12"},
+    {id:"fri_pushdown",label:"Rope Pushdown",detail:"4 × 12–15"},
+    {id:"fri_overhead",label:"Overhead Tricep Extension (Seated Cable)",detail:"3 × 12 — seated only"},
+    {id:"fri_reverse",label:"Reverse Curl",detail:"3 × 12"},
+  ]},
+  {id:"fri_fencing",label:"Fencing / Coaching",when:"5:20–8:30 PM",duration:"~3 hrs",tag:"FENCING",tagColor:C.green,items:[
+    {id:"fri_fence",label:"Coaching + Active Lessons",detail:"Highest fencing volume day"},
+    {id:"fri_postfence",label:"Post-Fencing 90/90 Stretch",detail:"3 per side × 90 sec"},
+  ]},
+]}}
+function buildSaturday(){return{label:"Full Corrective + Extended Cardio",sessions:[
+  {id:"sat_c",label:"Full Corrective Circuit",when:"Morning — open schedule",duration:"55 min",tag:"CORRECTIVE",tagColor:C.purple,items:[
+    {id:"sat_psoas",label:"Supine Psoas Release",detail:"3 per side × 90 sec"},
+    {id:"sat_9090",label:"90/90 Hip Flexor Stretch",detail:"3 per side × 90 sec"},
+    {id:"sat_bridge",label:"Glute Bridge (Flat)",detail:"3 × 15"},
+    {id:"sat_clam",label:"Clamshells with Band",detail:"3 per side × 20"},
+    {id:"sat_deadbug",label:"Dead Bug (Modified)",detail:"3 × 6 per side"},
+    {id:"sat_shortfoot",label:"Short Foot Exercise",detail:"3 per foot × 10 × 10 sec"},
+    {id:"sat_wallangel",label:"Wall Angels",detail:"3 × 10"},
+    {id:"sat_childpose",label:"Child's Pose with Lat Reach",detail:"2 per side × 60 sec"},
+    {id:"sat_doorway",label:"Doorway Chest Opener",detail:"3 × 30 sec"},
+    {id:"sat_tibialis",label:"Tibialis Raises",detail:"3 × 25"},
+  ]},
+  {id:"sat_cardio",label:"Extended Zone 2 Cardio",when:"Mid-morning",duration:"45 min",tag:"CARDIO",tagColor:C.amber,items:[
+    {id:"sat_bike",label:"Zone 2 Stationary Bike",detail:"45 min / RPE 4–5"},
+    {id:"sat_post9090",label:"Post-Bike 90/90 Stretch",detail:"3 per side × 90 sec"},
+    {id:"sat_postpsoas",label:"Post-Bike Psoas Release",detail:"2 per side × 90 sec"},
+  ]},
+]}}
+
+function getDaySchedule(dow){
+  if(dow===0)return buildSunday();if(dow===1)return buildMonday();if(dow===2)return buildTuesday();
+  if(dow===3)return buildWednesday();if(dow===4)return buildThursday();if(dow===5)return buildFriday();
+  return buildSaturday();
+}
+function getMeals(shakeDay,dow){
+  const isOpen=[0,5,6].includes(dow);
+  const mid=shakeDay?SHAKE:BUILT_BAR;
+  const extra=!shakeDay?{id:"barday_extra",label:"Extra Carb Portion (bar day)",detail:"Small rice or fruit",cal:100,p:2,c:22,f:0}:null;
+  return[
+    {id:"breakfast",label:"Breakfast",emoji:"🍳",when:isOpen?"Morning — whenever ready":"Before 8 AM",
+      items:[{id:"eggs",label:"3 Whole Eggs",detail:"Any style",cal:210,p:18,c:1,f:15},{id:"yogurt1",label:"1 Cup Greek Yogurt",detail:"Fage 2% or Chobani",cal:130,p:17,c:9,f:3},{id:"fruit",label:"Mixed Fruit (1 cup)",detail:"Berries or banana",cal:85,p:1,c:21,f:0}],
+      note:"High protein anchor for the morning."},
+    {id:"midmorning",label:shakeDay?"Protein Shake":"Built Bar",emoji:shakeDay?"🥛":"🍫",when:isOpen?"Mid-morning":"Break or post-session",
+      items:[mid],note:shakeDay?"2 cups Fairlife (16g) + 1 scoop whey (25g) = 41g total.":"Bar day — lower cal. Extra carb at dinner compensates."},
+    {id:"lunch",label:"Lunch",emoji:"🍱",when:isOpen?"Midday":"12:00–12:30 PM",
+      items:[{id:"chicken",label:"4.5 oz Grilled Chicken Breast",detail:"Cooked weight",cal:185,p:38,c:0,f:4},{id:"rice",label:"6 oz Cooked Japanese Rice",detail:"Biggest carb window",cal:220,p:4,c:49,f:0},{id:"carrots",label:"Raw Carrots (1 cup)",detail:"",cal:50,p:1,c:12,f:0},{id:"broccoli",label:"Raw Broccoli (1 cup)",detail:"",cal:30,p:3,c:6,f:0}],
+      note:"Fuels afternoon sessions and fencing."},
+    {id:"afternoon",label:"Afternoon Snack",emoji:"🐟",when:"3–4 PM",
+      items:[{id:"sardines",label:"Wild Planet Sardines in Olive Oil",detail:"1 can — EPA/DHA supports labrum healing",cal:190,p:22,c:0,f:11},{id:"yogurt2",label:"1 Cup Greek Yogurt",detail:"",cal:130,p:17,c:9,f:3}],
+      note:"Omega-3s reduce inflammation and support the labrum."},
+    {id:"dinner",label:"Dinner",emoji:"🥩",when:"After fencing or evening",
+      items:[{id:"protein_flex",label:"Flex Protein (~5 oz)",detail:"Chicken, fish, or lean beef",cal:200,p:35,c:0,f:6},{id:"veg_flex",label:"Vegetables (2 cups)",detail:"Any",cal:60,p:3,c:12,f:0},{id:"watermelon",label:"Watermelon (2 cups)",detail:"Post-fencing glycogen",cal:85,p:1,c:21,f:0},...(extra?[extra]:[])],
+      note:shakeDay?"Lighter carbs than lunch. Protein is the priority.":"Add extra carbs — compensates for bar day."},
+  ];
+}
+function computeTotals(meals){return meals.reduce((a,m)=>{m.items.forEach(i=>{a.cal+=i.cal;a.p+=i.p;a.c+=i.c;a.f+=i.f;});return a;},{cal:0,p:0,c:0,f:0});}
+
+// ── APP STATE ─────────────────────────────────────────────────────────────────
+const today = new Date(2026,5,28);
+let state = {
+  viewDate: new Date(today),
+  allData: lsLoad(),
+  shakeDay: true,
+  tab: "training",
+  syncStatus: "idle",
+  loadingDay: false,
+};
+let syncTimer = null;
+
+function getDayData(dateKey){return state.allData[dateKey]||{};}
+function getChecks(dk){return getDayData(dk).checks||{};}
+function getRecovery(dk){return getDayData(dk).recovery||{};}
+function getWater(dk){return getDayData(dk).water||{};}
+function getCaffeine(dk){return getDayData(dk).caffeine||{};}
+
+function updateData(dateKey,updater){
+  const prev=state.allData[dateKey]||{};
+  state.allData[dateKey]=updater(prev);
+  lsSave(state.allData);
+  scheduleSync(dateKey);
+  render();
+}
+
+function scheduleSync(dateKey){
+  if(syncTimer)clearTimeout(syncTimer);
+  syncTimer=setTimeout(async()=>{
+    state.syncStatus="syncing";render();
+    const dk=dateKey;
+    const dayData=state.allData[dk]||{};
+    const loadScore=computeLoadScore(dayData.recovery||{});
+    const painLevel=loadScore===null?"moderate":loadScore>=70?"bad":loadScore>=45?"moderate":"good";
+    try{
+      await syncWrite(dk,{...dayData,shakeDay:state.shakeDay,loadScore,programDay:programDay(state.viewDate),programWeek:programWeek(state.viewDate),painLevel});
+      state.syncStatus="synced";render();
+      setTimeout(()=>{state.syncStatus="idle";render();},2000);
+    }catch(e){
+      state.syncStatus="error";render();
+      console.warn("Sync write failed",e);
+    }
+  },1500);
+}
+
+// ── INIT SYNC ─────────────────────────────────────────────────────────────────
+(async()=>{
+  try{
+    state.syncStatus="syncing";render();
+    await syncInit();
+    state.syncStatus="synced";render();
+    setTimeout(()=>{state.syncStatus="idle";render();},2000);
+    loadDayFromSheets(toDateKey(today));
+  }catch(e){
+    state.syncStatus="offline";render();
+    console.warn("Sync init failed — using local storage",e);
+  }
+})();
+
+async function loadDayFromSheets(dateKey){
+  state.loadingDay=true;render();
+  try{
+    const remote=await syncRead(dateKey);
+    if(remote&&(Object.keys(remote.checks||{}).length>0||Object.keys(remote.recovery||{}).length>0)){
+      state.allData[dateKey]={...(state.allData[dateKey]||{}),...remote};
+      lsSave(state.allData);
+    }
+  }catch(e){console.warn("Read failed",e);}
+  state.loadingDay=false;render();
+}
+
+// ── RENDER HELPERS ────────────────────────────────────────────────────────────
+function h(tag,attrs={},children=[]){
+  const el=document.createElement(tag);
+  Object.entries(attrs).forEach(([k,v])=>{
+    if(k==="style"&&typeof v==="object"){Object.assign(el.style,v);}
+    else if(k==="className"){el.className=v;}
+    else if(k.startsWith("on")&&typeof v==="function"){el.addEventListener(k.slice(2).toLowerCase(),v);}
+    else{el.setAttribute(k,v);}
+  });
+  children.forEach(c=>{
+    if(c===null||c===undefined)return;
+    if(typeof c==="string"||typeof c==="number"){el.appendChild(document.createTextNode(c));}
+    else if(c instanceof Node){el.appendChild(c);}
+  });
+  return el;
+}
+
+function Tag(label,color){
+  return h("span",{className:"tag",style:{color,border:`1px solid ${color}`}},[label]);
+}
+
+function CheckItem(id,label,detail,checked,onToggle,dimmed,warning,isCutoff){
+  const bc=isCutoff?(checked?C.green:C.amber):(checked?C.green:C.border);
+  const row=h("div",{className:"check-item",style:{opacity:dimmed?"0.35":"1"}});
+  const box=h("div",{className:"check-box",style:{border:`1.5px solid ${bc}`,background:checked?C.green:"transparent"}},checked?[h("span",{style:{color:"#000",fontSize:"11px",fontWeight:"700"}},["✓"])]:[]
+  );
+  const textWrap=h("div",{style:{flex:"1"}},[
+    h("div",{style:{fontSize:"13.5px",color:checked?C.textMuted:C.text,fontWeight:"500",textDecoration:checked?"line-through":"none"}},[label]),
+    detail?h("div",{style:{fontSize:"11px",color:warning?C.amber:C.textDim,marginTop:"1px"}},[detail]):null,
+  ]);
+  row.appendChild(box);row.appendChild(textWrap);
+  row.addEventListener("click",()=>{if(!dimmed)onToggle(id);});
+  return row;
+}
+
+function MacroChip(label,value,color){
+  return h("div",{className:"macro-chip"},[
+    h("div",{style:{fontSize:"16px",fontWeight:"700",color,fontFamily:"monospace"}},[value]),
+    h("div",{style:{fontSize:"9px",color:C.textDim,letterSpacing:"1px"}},[label]),
+  ]);
+}
+
+function ProgressRing(pct,color,size=46){
+  const r=(size-5)/2,circ=2*Math.PI*r,offset=circ*(1-Math.min(pct,1));
+  const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+  svg.setAttribute("width",size);svg.setAttribute("height",size);
+  svg.style.transform="rotate(-90deg)";
+  const bg=document.createElementNS("http://www.w3.org/2000/svg","circle");
+  bg.setAttribute("cx",size/2);bg.setAttribute("cy",size/2);bg.setAttribute("r",r);
+  bg.setAttribute("fill","none");bg.setAttribute("stroke",C.border);bg.setAttribute("stroke-width","3.5");
+  const fg=document.createElementNS("http://www.w3.org/2000/svg","circle");
+  fg.setAttribute("cx",size/2);fg.setAttribute("cy",size/2);fg.setAttribute("r",r);
+  fg.setAttribute("fill","none");fg.setAttribute("stroke",color);fg.setAttribute("stroke-width","3.5");
+  fg.setAttribute("stroke-dasharray",circ);fg.setAttribute("stroke-dashoffset",offset);
+  fg.setAttribute("stroke-linecap","round");
+  svg.appendChild(bg);svg.appendChild(fg);return svg;
+}
+
+// ── MAIN RENDER ───────────────────────────────────────────────────────────────
+function render(){
+  const root=document.getElementById("root");
+  root.innerHTML="";
+  const dk=toDateKey(state.viewDate);
+  const dow=state.viewDate.getDay();
+  const checks=getChecks(dk);
+  const recovery=getRecovery(dk);
+  const water=getWater(dk);
+  const caffeine=getCaffeine(dk);
+  const isFuture=state.viewDate>today;
+  const isOpen=[0,5,6].includes(dow);
+  const hasFencing=[1,4,5].includes(dow);
+  const schedule=getDaySchedule(dow);
+  const meals=getMeals(state.shakeDay,dow);
+  const totals=computeTotals(meals);
+  const allIds=[...schedule.sessions.flatMap(s=>s.items.map(i=>i.id)),...meals.flatMap(m=>m.items.map(i=>i.id))];
+  const doneCount=allIds.filter(id=>checks[id]).length,totalCount=allIds.length;
+  const pct=totalCount>0?doneCount/totalCount:0;
+  const waterDone=WATER_TIMES.filter(w=>water[w.id]).length;
+  const loadScore=computeLoadScore(recovery);
+  const lc=lColor(loadScore);
+  const painLevel=loadScore===null?"moderate":loadScore>=70?"bad":loadScore>=45?"moderate":"good";
+  const painColor={good:C.green,moderate:C.amber,bad:C.red}[painLevel];
+  const painNote={good:"Load score is low — follow the full program.",moderate:"Moderate load — follow program, skip sharp-pain exercises.",bad:"High load — morning corrective only. No lifting. Prioritize sleep tonight."}[painLevel];
+  const pDay=programDay(state.viewDate),pWeek=programWeek(state.viewDate);
+  const syncColors={idle:C.textDim,syncing:C.amber,synced:C.green,error:C.red,offline:C.purple};
+  const syncDot=syncColors[state.syncStatus]||C.textDim;
+
+  const app=h("div",{className:"app"});
+
+  // ── HEADER ────────────────────────────────────────────────────────────────
+  const header=h("div",{className:"header"});
+
+  // Top row
+  const topRow=h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:"10px"}});
+  const topLeft=h("div",{},[
+    h("div",{style:{display:"flex",gap:"8px",alignItems:"center",marginBottom:"4px",flexWrap:"wrap"}},[
+      h("span",{style:{fontSize:"10px",letterSpacing:"2px",color:C.accentDim,fontFamily:"monospace"}},["WK "+pWeek+" · DAY "+pDay+" · PHASE 1"]),
+      isOpen?h("span",{style:{fontSize:"9px",background:"rgba(76,175,125,0.10)",color:C.green,border:`1px solid ${C.green}44`,borderRadius:"3px",padding:"1px 5px",fontFamily:"monospace"}},["OPEN"]):null,
+      loadScore!==null?h("span",{style:{fontSize:"9px",background:`${lc}18`,color:lc,border:`1px solid ${lc}44`,borderRadius:"3px",padding:"1px 5px",fontFamily:"monospace"}},["LOAD "+loadScore]):null,
+    ]),
+    h("div",{style:{fontSize:"19px",fontWeight:"700",letterSpacing:"-0.5px"}},[state.viewDate.toLocaleDateString("en-US",{weekday:"long",month:"long",day:"numeric"})]),
+    h("div",{style:{display:"flex",alignItems:"center",gap:"8px",marginTop:"3px"}},[
+      h("span",{style:{fontSize:"12px",color:C.textMuted}},[schedule.label]),
+      state.loadingDay?h("span",{style:{fontSize:"10px",color:C.amber,fontFamily:"monospace"}},["loading..."]):null,
+    ]),
+  ]);
+  const topRight=h("div",{style:{display:"flex",flexDirection:"column",alignItems:"flex-end",gap:"4px"}},[
+    ProgressRing(pct,isFuture?C.textDim:C.accent),
+    h("div",{style:{fontSize:"10px",color:C.textDim,fontFamily:"monospace"}},[isFuture?"–/–":`${doneCount}/${totalCount}`]),
+    h("div",{style:{display:"flex",alignItems:"center",gap:"4px"}},[
+      h("div",{style:{width:"7px",height:"7px",borderRadius:"50%",background:syncDot}}),
+      h("span",{style:{fontSize:"9px",color:C.textDim,fontFamily:"monospace"}},[state.syncStatus]),
+    ]),
+  ]);
+  topRow.appendChild(topLeft);topRow.appendChild(topRight);
+  header.appendChild(topRow);
+
+  // Week strip
+  const weekStart=new Date(state.viewDate);weekStart.setDate(state.viewDate.getDate()-((state.viewDate.getDay()+6)%7));
+  const weekDays=Array.from({length:7},(_,i)=>addDays(weekStart,i));
+  const weekStrip=h("div",{style:{display:"flex",gap:"3px",marginBottom:"12px"}});
+  weekDays.forEach((d,i)=>{
+    const before=isBeforeStart(d),isView=isSameDay(d,state.viewDate),isTod=isSameDay(d,today);
+    const dk2=toDateKey(d),st2=state.allData[dk2]||{},ch2=st2.checks||{};
+    const sch2=getDaySchedule(d.getDay()),ids2=sch2.sessions.flatMap(s=>s.items.map(x=>x.id));
+    const pct2=ids2.length?ids2.filter(id=>ch2[id]).length/ids2.length:0;
+    const ls2=computeLoadScore((st2.recovery||{}));
+    const btn=h("button",{className:"week-btn",style:{background:isView?C.surfaceAlt:"transparent",border:`1px solid ${isView?C.accent:isTod?C.accentDim:C.border}`,opacity:before?"0.25":"1",cursor:before?"default":"pointer"}},[
+      h("div",{style:{fontSize:"9px",color:isTod?C.accent:C.textDim,fontFamily:"monospace",marginBottom:"1px"}},[["M","T","W","T","F","S","S"][i]]),
+      h("div",{style:{fontSize:"13px",fontWeight:isView?"700":"400",color:isView?C.accent:C.textMuted}},[String(d.getDate())]),
+    ]);
+    if(ls2!==null&&!before){
+      const dot=h("div",{style:{width:"6px",height:"6px",borderRadius:"50%",background:lColor(ls2),margin:"2px auto 0"}});
+      btn.appendChild(dot);
+    }
+    if(pct2>0&&!before){
+      const bar=h("div",{style:{height:"2px",background:C.border,borderRadius:"1px",margin:"2px 3px 0"}});
+      const fill=h("div",{style:{height:"2px",width:`${pct2*100}%`,background:C.green,borderRadius:"1px"}});
+      bar.appendChild(fill);btn.appendChild(bar);
+    }
+    if(!before)btn.addEventListener("click",()=>{state.viewDate=new Date(d);loadDayFromSheets(toDateKey(d));render();});
+    weekStrip.appendChild(btn);
+  });
+  header.appendChild(weekStrip);
+
+  // Tabs
+  const tabBar=h("div",{className:"tabs"});
+  [["training","Training"],["nutrition","Nutrition"],["recovery","Recovery"],["summary","Summary"]].forEach(([id,label])=>{
+    const btn=h("button",{className:"tab-btn",style:{borderBottom:state.tab===id?`2px solid ${C.accent}`:"2px solid transparent",color:state.tab===id?C.accent:C.textMuted,fontWeight:state.tab===id?"600":"400"}},[label]);
+    btn.addEventListener("click",()=>{state.tab=id;render();});
+    tabBar.appendChild(btn);
+  });
+  header.appendChild(tabBar);
+  app.appendChild(header);
+
+  // ── CONTENT ───────────────────────────────────────────────────────────────
+  const content=h("div",{className:"content"});
+
+  if(isFuture){
+    content.appendChild(h("div",{style:{background:C.surfaceAlt,border:`1px solid ${C.border}`,borderRadius:"8px",padding:"14px",marginBottom:"14px",textAlign:"center"}},[
+      h("div",{style:{fontSize:"13px",color:C.textMuted}},["Plan is ready — come back on this date to track."]),
+    ]));
+  }
+
+  if(state.syncStatus==="error"){
+    content.appendChild(h("div",{style:{background:"rgba(217,90,90,0.10)",border:`1px solid ${C.red}44`,borderRadius:"8px",padding:"8px 14px",marginBottom:"12px",fontSize:"12px",color:C.red}},["Sync failed — data saved locally. Will retry on next change."]));
+  }
+
+  if(!isFuture){
+    const banner=h("div",{style:{background:`${painColor}12`,border:`1px solid ${painColor}44`,borderRadius:"8px",padding:"10px 14px",marginBottom:"14px"}},[
+      h("div",{style:{display:"flex",justifyContent:"space-between",marginBottom:"3px"}},[
+        h("span",{style:{fontSize:"11px",fontWeight:"600",color:painColor}},[lLabel(loadScore)]),
+        loadScore!==null?h("span",{style:{fontSize:"11px",fontFamily:"monospace",color:lc}},[loadScore+"/100"]):null,
+      ]),
+      h("div",{style:{fontSize:"12px",color:C.text,lineHeight:"1.5"}},[painNote]),
+      loadScore===null?h("div",{style:{fontSize:"11px",color:C.textDim,marginTop:"3px"}},["Log in Recovery tab to get a load score."]):null,
+    ]);
+    content.appendChild(banner);
+  }
+
+  // ── TRAINING ────────────────────────────────────────────────────────────
+  if(state.tab==="training"){
+    // Protein toggle
+    const toggleCard=h("div",{style:{background:C.surface,border:`1px solid ${C.border}`,borderRadius:"8px",padding:"10px 14px",marginBottom:"14px",display:"flex",justifyContent:"space-between",alignItems:"center"}},[
+      h("div",{},[
+        h("div",{style:{fontSize:"12px",fontWeight:"600",color:C.text}},["Today's Protein Source"]),
+        h("div",{style:{fontSize:"11px",color:C.textMuted}},["Alternates daily"]),
+      ]),
+    ]);
+    const toggleBtn=h("button",{style:{background:state.shakeDay?C.accentSoft:C.surfaceAlt,border:`1px solid ${state.shakeDay?C.accent:C.border}`,borderRadius:"6px",padding:"6px 12px",fontSize:"12px",color:state.shakeDay?C.accent:C.textMuted,fontWeight:"600"}},[state.shakeDay?"🥛 Shake":"🍫 Bar"]);
+    toggleBtn.addEventListener("click",()=>{state.shakeDay=!state.shakeDay;render();});
+    toggleCard.appendChild(toggleBtn);
+    content.appendChild(toggleCard);
+
+    schedule.sessions.forEach(session=>{
+      const done=session.items.filter(i=>checks[i.id]).length;
+      const dim=painLevel==="bad"&&session.tag==="LIFT";
+      const card=h("div",{className:"card"});
+      const cardH=h("div",{className:"card-header",style:{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}},[
+        h("div",{},[
+          h("div",{style:{display:"flex",alignItems:"center",gap:"8px",marginBottom:"3px"}},[
+            Tag(session.tag,session.tagColor),
+            h("span",{style:{fontSize:"10px",color:C.textDim,fontFamily:"monospace"}},[session.duration]),
+            dim?h("span",{style:{fontSize:"9px",color:C.red,border:`1px solid ${C.red}44`,borderRadius:"3px",padding:"1px 5px",fontFamily:"monospace"}},["SKIP TODAY"]):null,
+          ]),
+          h("div",{style:{fontSize:"14px",fontWeight:"600"}},[session.label]),
+          h("div",{style:{fontSize:"11px",color:C.textMuted,marginTop:"1px"}},[session.when]),
+        ]),
+        h("div",{style:{fontSize:"11px",color:C.textDim,fontFamily:"monospace"}},[`${done}/${session.items.length}`]),
+      ]);
+      const cardB=h("div",{className:"card-body"});
+      session.items.forEach(item=>{
+        cardB.appendChild(CheckItem(item.id,item.label,item.detail,!!checks[item.id],(id)=>{
+          if(isFuture)return;
+          updateData(dk,prev=>({...prev,checks:{...(prev.checks||{}),[id]:!(prev.checks||{})[id]}}));
+        },dim||isFuture,false,false));
+      });
+      card.appendChild(cardH);card.appendChild(cardB);
+      content.appendChild(card);
+    });
+  }
+
+  // ── NUTRITION ────────────────────────────────────────────────────────────
+  if(state.tab==="nutrition"){
+    // Targets
+    const targCard=h("div",{className:"card"});
+    const targBody=h("div",{style:{padding:"14px"}});
+    targBody.appendChild(h("div",{style:{fontSize:"10px",color:C.accentDim,letterSpacing:"2px",fontFamily:"monospace",marginBottom:"10px"}},["TODAY'S TARGETS"]));
+    const macroGrid=h("div",{style:{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:"8px",marginBottom:"10px"}});
+    [["CAL",totals.cal,C.accent],["PROTEIN",`${totals.p}g`,C.green],["CARBS",`${totals.c}g`,C.amber],["FAT",`${totals.f}g`,C.purple]].forEach(([l,v,c])=>macroGrid.appendChild(MacroChip(l,v,c)));
+    targBody.appendChild(macroGrid);
+    targBody.appendChild(h("div",{style:{fontSize:"11px",color:C.textDim}},[state.shakeDay?"Shake day — higher calories.":"Bar day — leaner deficit. Add extra carbs at dinner."]));
+    targCard.appendChild(targBody);content.appendChild(targCard);
+
+    // Running macro tracker
+    const allMealItems=meals.flatMap(m=>m.items);
+    const consumed=allMealItems.filter(i=>checks[i.id]).reduce((a,i)=>({cal:a.cal+i.cal,p:a.p+i.p,c:a.c+i.c,f:a.f+i.f}),{cal:0,p:0,c:0,f:0});
+    const trackerCard=h("div",{style:{background:C.surface,border:`1px solid ${C.border}`,borderRadius:"8px",padding:"14px",marginBottom:"14px"}});
+    trackerCard.appendChild(h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"12px"}},[
+      h("div",{style:{fontSize:"10px",color:C.accentDim,letterSpacing:"2px",fontFamily:"monospace"}},["CONSUMED SO FAR"]),
+      h("div",{style:{fontSize:"10px",color:C.textDim,fontFamily:"monospace"}},[allMealItems.filter(i=>checks[i.id]).length+"/"+allMealItems.length+" items"]),
+    ]));
+    [{label:"Calories",cv:consumed.cal,target:totals.cal,unit:"",color:C.accent},
+     {label:"Protein",cv:consumed.p,target:totals.p,unit:"g",color:C.green},
+     {label:"Carbs",cv:consumed.c,target:totals.c,unit:"g",color:C.amber},
+     {label:"Fat",cv:consumed.f,target:totals.f,unit:"g",color:C.purple},
+    ].forEach(function(row){
+      var pct=row.target>0?Math.min(row.cv/row.target,1):0;
+      var gap=row.target-row.cv;
+      var done=gap<=0;
+      var wrap=h("div",{style:{marginBottom:"10px"}});
+      var labelRow=h("div",{style:{display:"flex",justifyContent:"space-between",marginBottom:"4px"}});
+      labelRow.appendChild(h("span",{style:{fontSize:"12px",color:C.text}},[row.label]));
+      var valSpan=h("span",{style:{fontSize:"12px",fontFamily:"monospace",color:done?C.green:row.color}},[row.cv+row.unit+" / "+row.target+row.unit]);
+      var gapSpan=h("span",{style:{color:done?C.green:C.textDim,fontSize:"11px"}},[done?" ✓":" ("+gap+row.unit+" left)"]);
+      valSpan.appendChild(gapSpan);
+      labelRow.appendChild(valSpan);
+      wrap.appendChild(labelRow);
+      var barWrap=h("div",{style:{height:"4px",background:C.border,borderRadius:"2px"}});
+      barWrap.appendChild(h("div",{style:{height:"4px",width:(pct*100)+"%",background:row.color,borderRadius:"2px"}}));
+      wrap.appendChild(barWrap);
+      trackerCard.appendChild(wrap);
+    });
+    content.appendChild(trackerCard);
+
+    // Water
+    const waterCard=h("div",{style:{background:C.surface,border:`1px solid ${C.blue}44`,borderRadius:"8px",marginBottom:"14px",overflow:"hidden"}});
+    waterCard.appendChild(h("div",{style:{padding:"11px 14px",borderBottom:`1px solid ${C.border}`,display:"flex",justifyContent:"space-between",alignItems:"center"}},[
+      h("div",{},[h("div",{style:{fontSize:"14px",fontWeight:"600"}},["💧 Water"]),h("div",{style:{fontSize:"11px",color:C.textMuted,marginTop:"1px"}},["8 glasses throughout the day"])]),
+      h("div",{style:{fontSize:"18px",fontWeight:"700",color:C.blue,fontFamily:"monospace"}},[`${waterDone}/8`]),
+    ]));
+    const waterBody=h("div",{style:{padding:"0 14px 10px"}});
+    WATER_TIMES.forEach(w=>{
+      const row=h("div",{className:"water-row",style:{opacity:isFuture?"0.4":"1"}});
+      const box=h("div",{className:"check-box",style:{border:`1.5px solid ${water[w.id]?C.blue:C.border}`,background:water[w.id]?C.blue:"transparent"}},water[w.id]?[h("span",{style:{color:"#000",fontSize:"11px",fontWeight:"700"}},["✓"])]:[]
+      );
+      row.appendChild(box);
+      row.appendChild(h("div",{},[
+        h("div",{style:{fontSize:"13px",color:water[w.id]?C.textMuted:C.text,textDecoration:water[w.id]?"line-through":"none"}},[w.label]),
+        h("div",{style:{fontSize:"11px",color:C.textDim}},[w.when]),
+      ]));
+      if(!isFuture)row.addEventListener("click",()=>{updateData(dk,prev=>({...prev,water:{...(prev.water||{}),[w.id]:!(prev.water||{})[w.id]}}));});
+      waterBody.appendChild(row);
+    });
+    waterCard.appendChild(waterBody);content.appendChild(waterCard);
+
+    // Caffeine
+    const cafCard=h("div",{style:{background:C.surface,border:`1px solid ${C.amber}44`,borderRadius:"8px",marginBottom:"14px",overflow:"hidden"}});
+    cafCard.appendChild(h("div",{style:{padding:"11px 14px",borderBottom:`1px solid ${C.border}`}},[
+      h("div",{style:{fontSize:"14px",fontWeight:"600"}},["☕ Caffeine Timing"]),
+      h("div",{style:{fontSize:"11px",color:C.amber,marginTop:"1px"}},["Avoid caffeine in the first 90 min after waking"]),
+    ]));
+    const cafBody=h("div",{style:{padding:"0 14px 10px"}});
+    CAFFEINE_CHECKS.forEach(c=>{
+      cafBody.appendChild(CheckItem(c.id,c.label,c.when,!!caffeine[c.id],(id)=>{
+        if(isFuture)return;
+        updateData(dk,prev=>({...prev,caffeine:{...(prev.caffeine||{}),[id]:!(prev.caffeine||{})[id]}}));
+      },isFuture,c.warning,c.isCutoff));
+    });
+    cafCard.appendChild(cafBody);content.appendChild(cafCard);
+
+    // Protein toggle
+    const ptToggle=h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"10px"}},[h("span",{style:{fontSize:"12px",color:C.textMuted}},["Protein source"])]);
+    const ptBtn=h("button",{style:{background:state.shakeDay?C.accentSoft:C.surfaceAlt,border:`1px solid ${state.shakeDay?C.accent:C.border}`,borderRadius:"6px",padding:"5px 10px",fontSize:"11px",color:state.shakeDay?C.accent:C.textMuted,fontWeight:"600"}},[state.shakeDay?"🥛 Shake":"🍫 Bar"]);
+    ptBtn.addEventListener("click",()=>{state.shakeDay=!state.shakeDay;render();});
+    ptToggle.appendChild(ptBtn);content.appendChild(ptToggle);
+
+    meals.forEach(meal=>{
+      const mDone=meal.items.every(i=>checks[i.id]);
+      const mCal=meal.items.reduce((s,i)=>s+i.cal,0),mP=meal.items.reduce((s,i)=>s+i.p,0);
+      const card=h("div",{style:{background:C.surface,border:`1px solid ${mDone?C.green+"44":C.border}`,borderRadius:"8px",marginBottom:"10px",overflow:"hidden",opacity:mDone?"0.72":"1"}});
+      card.appendChild(h("div",{style:{padding:"10px 14px",borderBottom:`1px solid ${C.border}`,display:"flex",justifyContent:"space-between",alignItems:"flex-start"}},[
+        h("div",{},[
+          h("div",{style:{display:"flex",alignItems:"center",gap:"6px",marginBottom:"2px"}},[h("span",{style:{fontSize:"15px"}},[meal.emoji]),h("span",{style:{fontSize:"14px",fontWeight:"600",color:mDone?C.textMuted:C.text,textDecoration:mDone?"line-through":"none"}},[meal.label])]),
+          h("div",{style:{fontSize:"11px",color:C.textDim}},[meal.when]),
+        ]),
+        h("div",{style:{textAlign:"right"}},[
+          h("div",{style:{fontSize:"14px",fontWeight:"700",color:C.accent,fontFamily:"monospace"}},[String(mCal)]),
+          h("div",{style:{fontSize:"10px",color:C.green,fontFamily:"monospace"}},[`${mP}g pro`]),
+        ]),
+      ]));
+      const cardB=h("div",{style:{padding:"4px 14px 10px"}});
+      meal.items.forEach(item=>{
+        cardB.appendChild(CheckItem(item.id,item.label,item.detail,!!checks[item.id],(id)=>{
+          if(isFuture)return;
+          updateData(dk,prev=>({...prev,checks:{...(prev.checks||{}),[id]:!(prev.checks||{})[id]}}));
+        },isFuture,false,false));
+      });
+      cardB.appendChild(h("div",{style:{fontSize:"11px",color:C.textDim,marginTop:"7px",fontStyle:"italic",lineHeight:"1.5"}},[meal.note]));
+      card.appendChild(cardB);content.appendChild(card);
+    });
+  }
+
+  // ── RECOVERY ─────────────────────────────────────────────────────────────
+  if(state.tab==="recovery"){
+    const trendDays=Array.from({length:7},(_,i)=>addDays(today,-6+i));
+    const scoreCard=h("div",{style:{background:C.surface,border:`1px solid ${loadScore!==null?lc+"44":C.border}`,borderRadius:"8px",padding:"16px",marginBottom:"14px"}});
+    const scoreRow=h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}});
+    scoreRow.appendChild(h("div",{},[
+      h("div",{style:{fontSize:"10px",color:C.accentDim,letterSpacing:"2px",fontFamily:"monospace",marginBottom:"4px"}},["TODAY'S LOAD SCORE"]),
+      h("div",{style:{fontSize:"28px",fontWeight:"700",color:lc,fontFamily:"monospace"}},[loadScore!==null?String(loadScore):"–",h("span",{style:{fontSize:"14px",color:C.textDim}},["/100"])]),
+      h("div",{style:{fontSize:"12px",color:lc,marginTop:"2px"}},[lLabel(loadScore)]),
+    ]));
+    const trendWrap=h("div",{style:{textAlign:"right"}});
+    trendWrap.appendChild(h("div",{style:{fontSize:"10px",color:C.textDim,marginBottom:"6px"}},["7-day trend"]));
+    const bars=h("div",{style:{display:"flex",gap:"4px",alignItems:"flex-end"}});
+    trendDays.forEach(d=>{
+      const ls2=computeLoadScore((state.allData[toDateKey(d)]||{}).recovery||{});
+      const hh=ls2!==null?Math.max(4,Math.round(ls2*0.28)):4;
+      bars.appendChild(h("div",{style:{width:"8px",height:`${hh}px`,background:ls2!==null?lColor(ls2):C.border,borderRadius:"2px"}}));
+    });
+    trendWrap.appendChild(bars);scoreRow.appendChild(trendWrap);
+    scoreCard.appendChild(scoreRow);
+    if(loadScore!==null){
+      const bar=h("div",{style:{marginTop:"12px",height:"4px",background:C.border,borderRadius:"2px"}});
+      bar.appendChild(h("div",{style:{height:"4px",width:`${loadScore}%`,background:lc,borderRadius:"2px"}}));
+      scoreCard.appendChild(bar);
+    }
+    content.appendChild(scoreCard);
+
+    const checkinCard=h("div",{style:{background:C.surface,border:`1px solid ${C.border}`,borderRadius:"8px",padding:"14px",marginBottom:"14px"}});
+    checkinCard.appendChild(h("div",{style:{fontSize:"10px",color:C.accentDim,letterSpacing:"2px",fontFamily:"monospace",marginBottom:"14px"}},["DAILY CHECK-IN"]));
+    RECOVERY_METRICS.forEach(metric=>{
+      const wrap=h("div",{style:{marginBottom:"16px"}});
+      wrap.appendChild(h("div",{style:{display:"flex",justifyContent:"space-between",marginBottom:"6px"}},[
+        h("span",{style:{fontSize:"13px",color:C.text}},[`${metric.icon} ${metric.label}`]),
+        h("span",{style:{fontSize:"11px",color:C.accent,fontFamily:"monospace"}},[recovery[metric.id]!==undefined?metric.options[recovery[metric.id]]:"–"]),
+      ]));
+      const opts=h("div",{className:"recovery-opts"});
+      metric.options.forEach((opt,i)=>{
+        const sel=recovery[metric.id]===i;
+        const btn=h("button",{className:"recovery-opt",style:{background:sel?`${lColor(metric.scores[i]*20)}33`:C.surfaceAlt,border:`1px solid ${sel?lColor(metric.scores[i]*20):C.border}`,color:sel?C.text:C.textDim}},[opt]);
+        if(!isFuture)btn.addEventListener("click",()=>{updateData(dk,prev=>({...prev,recovery:{...(prev.recovery||{}),[metric.id]:i}}));});
+        opts.appendChild(btn);
+      });
+      wrap.appendChild(opts);checkinCard.appendChild(wrap);
+    });
+    content.appendChild(checkinCard);
+
+    if(hasFencing){
+      const rpeCard=h("div",{style:{background:C.surface,border:`1px solid ${C.border}`,borderRadius:"8px",padding:"14px",marginBottom:"14px"}});
+      rpeCard.appendChild(h("div",{style:{fontSize:"10px",color:C.accentDim,letterSpacing:"2px",fontFamily:"monospace",marginBottom:"10px"}},["FENCING RPE"]));
+      const rpeOpts=h("div",{style:{display:"flex",gap:"4px"}});
+      FENCING_RPE.options.forEach((opt,i)=>{
+        const sel=recovery["fencing_rpe"]===i;
+        const btn=h("button",{style:{flex:"1",padding:"8px 4px",fontSize:"9px",background:sel?C.accentSoft:C.surfaceAlt,border:`1px solid ${sel?C.accent:C.border}`,borderRadius:"4px",color:sel?C.accent:C.textDim,cursor:"pointer",lineHeight:"1.3",textAlign:"center"}},[opt]);
+        if(!isFuture)btn.addEventListener("click",()=>{updateData(dk,prev=>({...prev,recovery:{...(prev.recovery||{}),fencing_rpe:i}}));});
+        rpeOpts.appendChild(btn);
+      });
+      rpeCard.appendChild(rpeOpts);content.appendChild(rpeCard);
+    }
+
+    const notesCard=h("div",{style:{background:C.surfaceAlt,border:`1px solid ${C.border}`,borderRadius:"8px",padding:"14px"}});
+    notesCard.appendChild(h("div",{style:{fontSize:"10px",color:C.accentDim,letterSpacing:"2px",fontFamily:"monospace",marginBottom:"10px"}},["WHY THIS MATTERS"]));
+    ["Sleep is the primary cortisol regulator. Six hours uninterrupted beats eight hours fragmented.",
+     "A caloric deficit is a stressor. Deep deficits at high training volume raise chronic cortisol independently.",
+     "When load score exceeds 70 for three or more consecutive days, fat loss stalls and injury risk climbs.",
+     "Work stress draws from the same hormonal budget as physical training.",
+     "Caffeine within 90 min of waking blunts the cortisol awakening response."
+    ].forEach((note,i)=>{
+      notesCard.appendChild(h("div",{style:{display:"flex",gap:"8px",marginBottom:"8px"}},[
+        h("span",{style:{color:C.accentDim,fontFamily:"monospace",fontSize:"10px",marginTop:"2px",flexShrink:"0"}},["0"+(i+1)]),
+        h("span",{style:{fontSize:"12px",color:C.textMuted,lineHeight:"1.6"}},[note]),
+      ]));
+    });
+    content.appendChild(notesCard);
+  }
+
+  // ── SUMMARY ──────────────────────────────────────────────────────────────
+  if(state.tab==="summary"){
+    const progCard=h("div",{style:{background:C.surface,border:`1px solid ${C.border}`,borderRadius:"8px",padding:"16px",marginBottom:"14px"}});
+    progCard.appendChild(h("div",{style:{display:"flex",justifyContent:"space-between",marginBottom:"10px"}},[h("span",{style:{fontSize:"14px",fontWeight:"600"}},["Day Progress"]),h("span",{style:{fontSize:"12px",color:C.accent,fontFamily:"monospace"}},[isFuture?"–":`${Math.round(pct*100)}%`])]));
+    const pBar=h("div",{style:{height:"5px",background:C.border,borderRadius:"3px"}});
+    pBar.appendChild(h("div",{style:{height:"5px",width:`${pct*100}%`,background:C.accent,borderRadius:"3px"}}));
+    progCard.appendChild(pBar);
+    const threeStats=h("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:"10px",marginTop:"14px"}});
+    [[`${doneCount}/${totalCount}`,"items done",C.green],[`${waterDone}/8`,"water",C.blue],[loadScore!==null?String(loadScore):"–","load score",lc]].forEach(([v,l,c])=>{
+      threeStats.appendChild(h("div",{style:{textAlign:"center"}},[h("div",{style:{fontSize:"18px",fontWeight:"700",color:c,fontFamily:"monospace"}},[v]),h("div",{style:{fontSize:"10px",color:C.textDim}},[l])]));
+    });
+    progCard.appendChild(threeStats);content.appendChild(progCard);
+
+    const sessCard=h("div",{style:{background:C.surface,border:`1px solid ${C.border}`,borderRadius:"8px",padding:"14px",marginBottom:"14px"}});
+    sessCard.appendChild(h("div",{style:{fontSize:"10px",color:C.accentDim,letterSpacing:"2px",fontFamily:"monospace",marginBottom:"10px"}},["SESSIONS"]));
+    schedule.sessions.forEach(s=>{
+      const done=s.items.filter(i=>checks[i.id]).length,spct=s.items.length?done/s.items.length:0;
+      const row=h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"9px"}});
+      const left=h("div",{style:{display:"flex",alignItems:"center",gap:"8px",minWidth:"0",overflow:"hidden"}});
+      left.appendChild(Tag(s.tag,s.tagColor));
+      left.appendChild(h("span",{style:{fontSize:"12px",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}},[s.label]));
+      const right=h("div",{style:{display:"flex",alignItems:"center",gap:"7px",flexShrink:"0"}});
+      const miniBar=h("div",{style:{width:"48px",height:"3px",background:C.border,borderRadius:"2px"}});
+      miniBar.appendChild(h("div",{style:{height:"3px",width:`${spct*100}%`,background:spct===1?C.green:C.accent,borderRadius:"2px"}}));
+      right.appendChild(miniBar);
+      right.appendChild(h("span",{style:{fontSize:"10px",color:C.textMuted,fontFamily:"monospace",minWidth:"24px"}},[`${done}/${s.items.length}`]));
+      row.appendChild(left);row.appendChild(right);sessCard.appendChild(row);
+    });
+    content.appendChild(sessCard);
+
+    const nutCard=h("div",{style:{background:C.surface,border:`1px solid ${C.border}`,borderRadius:"8px",padding:"14px",marginBottom:"14px"}});
+    nutCard.appendChild(h("div",{style:{fontSize:"10px",color:C.accentDim,letterSpacing:"2px",fontFamily:"monospace",marginBottom:"10px"}},["NUTRITION"]));
+    meals.forEach(m=>{
+      const done=m.items.filter(i=>checks[i.id]).length;
+      nutCard.appendChild(h("div",{style:{display:"flex",justifyContent:"space-between",marginBottom:"6px"}},[
+        h("span",{style:{fontSize:"12px",color:done===m.items.length?C.textMuted:C.text}},[`${m.emoji} ${m.label}`]),
+        h("span",{style:{fontSize:"11px",color:done===m.items.length?C.green:C.textDim,fontFamily:"monospace"}},[done===m.items.length?"✓":`${done}/${m.items.length}`]),
+      ]));
+    });
+    const macroRow=h("div",{style:{borderTop:`1px solid ${C.border}`,marginTop:"8px",paddingTop:"10px",display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:"8px"}});
+    [["CAL",totals.cal,C.accent],["PRO",`${totals.p}g`,C.green],["CARB",`${totals.c}g`,C.amber],["FAT",`${totals.f}g`,C.purple]].forEach(([l,v,c])=>macroRow.appendChild(MacroChip(l,v,c)));
+    nutCard.appendChild(macroRow);content.appendChild(nutCard);
+
+    const nnCard=h("div",{style:{background:C.surfaceAlt,border:`1px solid ${C.border}`,borderRadius:"8px",padding:"14px"}});
+    nnCard.appendChild(h("div",{style:{fontSize:"10px",color:C.accentDim,letterSpacing:"2px",fontFamily:"monospace",marginBottom:"10px"}},["NON-NEGOTIABLES"]));
+    ["90/90 stretch after every cardio session, every time","Face pulls in every upper body session","Short foot exercises every day including rest days","Post-fencing stretch before you leave","Sharp anterior hip pinch = stop the exercise"].forEach((r,i)=>{
+      nnCard.appendChild(h("div",{style:{display:"flex",gap:"8px",marginBottom:"7px"}},[h("span",{style:{color:C.accent,fontSize:"10px",fontFamily:"monospace",marginTop:"2px",flexShrink:"0"}},["→"]),h("span",{style:{fontSize:"12px",color:C.textMuted,lineHeight:"1.5"}},[r])]));
+    });
+    content.appendChild(nnCard);
+  }
+
+  app.appendChild(content);
+  root.appendChild(app);
+}
+
+render();
+</script>
+</body>
+</html>
