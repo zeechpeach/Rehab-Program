@@ -567,10 +567,18 @@ function render(){
   topRow.appendChild(topLeft);topRow.appendChild(topRight);
   header.appendChild(topRow);
 
-  // Week strip
+  // Week strip with prev/next navigation
   const weekStart=new Date(state.viewDate);weekStart.setDate(state.viewDate.getDate()-((state.viewDate.getDay()+6)%7));
   const weekDays=Array.from({length:7},(_,i)=>addDays(weekStart,i));
-  const weekStrip=h("div",{style:{display:"flex",gap:"3px",marginBottom:"12px"}});
+  const weekNav=h("div",{style:{display:"flex",alignItems:"center",gap:"4px",marginBottom:"12px"}});
+
+  // Prev week arrow
+  const prevBtn=h("button",{style:{background:"transparent",border:"1px solid #252525",borderRadius:"6px",color:"#7A7672",fontSize:"14px",padding:"4px 8px",cursor:"pointer",flexShrink:"0"}},["‹"]);
+  prevBtn.addEventListener("click",()=>{state.viewDate=addDays(state.viewDate,-7);render();});
+  weekNav.appendChild(prevBtn);
+
+  // Day buttons
+  const weekStrip=h("div",{style:{display:"flex",gap:"3px",flex:"1"}});
   weekDays.forEach((d,i)=>{
     const before=isBeforeStart(d),isView=isSameDay(d,state.viewDate),isTod=isSameDay(d,today);
     const dk2=toDateKey(d),st2=state.allData[dk2]||{},ch2=st2.checks||{};
@@ -590,10 +598,30 @@ function render(){
       const fill=h("div",{style:{height:"2px",width:`${pct2*100}%`,background:C.green,borderRadius:"1px"}});
       bar.appendChild(fill);btn.appendChild(bar);
     }
-    if(!before)btn.addEventListener("click",()=>{state.viewDate=new Date(d);loadDayFromSheets(toDateKey(d));render();});
+    btn.addEventListener("click",()=>{
+      if(before)return;
+      state.viewDate=new Date(d);
+      if(!isFuture)loadDayFromSheets(toDateKey(d));
+      render();
+    });
     weekStrip.appendChild(btn);
   });
-  header.appendChild(weekStrip);
+  weekNav.appendChild(weekStrip);
+
+  // Next week arrow
+  const nextBtn=h("button",{style:{background:"transparent",border:"1px solid #252525",borderRadius:"6px",color:"#7A7672",fontSize:"14px",padding:"4px 8px",cursor:"pointer",flexShrink:"0"}},["›"]);
+  nextBtn.addEventListener("click",()=>{state.viewDate=addDays(state.viewDate,7);render();});
+  weekNav.appendChild(nextBtn);
+
+  // Jump to today button (only show when not on current week)
+  const isCurrentWeek=weekDays.some(d=>isSameDay(d,today));
+  if(!isCurrentWeek){
+    const todayBtn=h("button",{style:{background:C.accentSoft,border:`1px solid ${C.accent}44`,borderRadius:"6px",color:C.accent,fontSize:"10px",padding:"4px 8px",cursor:"pointer",flexShrink:"0",fontFamily:"monospace"}},["today"]);
+    todayBtn.addEventListener("click",()=>{state.viewDate=new Date(today);render();});
+    weekNav.appendChild(todayBtn);
+  }
+
+  header.appendChild(weekNav);
 
   // Tabs
   const tabBar=h("div",{className:"tabs"});
@@ -609,8 +637,9 @@ function render(){
   const content=h("div",{className:"content"});
 
   if(isFuture){
-    content.appendChild(h("div",{style:{background:C.surfaceAlt,border:`1px solid ${C.border}`,borderRadius:"8px",padding:"14px",marginBottom:"14px",textAlign:"center"}},[
-      h("div",{style:{fontSize:"13px",color:C.textMuted}},["Plan is ready — come back on this date to track."]),
+    content.appendChild(h("div",{style:{background:C.surfaceAlt,border:`1px solid ${C.accentDim}44`,borderRadius:"8px",padding:"10px 14px",marginBottom:"12px",display:"flex",justifyContent:"space-between",alignItems:"center"}},[
+      h("span",{style:{fontSize:"12px",color:C.textMuted}},["Viewing upcoming day — read only"]),
+      h("span",{style:{fontSize:"10px",color:C.accentDim,fontFamily:"monospace"}},["DAY "+pDay]),
     ]));
   }
 
